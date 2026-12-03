@@ -53,6 +53,15 @@ def fetch_pushshift_token(token_host, token_path):
 	return token
 
 
+def format_duration(seconds):
+	seconds = int(seconds)
+	if seconds < 60:
+		return f"{seconds}s"
+	if seconds < 60 * 60:
+		return f"{seconds // 60}m {seconds % 60}s"
+	return f"{seconds // 3600}h {seconds % 3600 // 60}m"
+
+
 class PushshiftTokenFetcher:
 	"""Read-only view of the token the ingest refreshes on token_host.
 
@@ -80,7 +89,8 @@ class PushshiftTokenFetcher:
 				self.lock.release()
 
 	def _wait_for_token(self, failed_token, waiting_for):
-		deadline = time.monotonic() + TOKEN_WAIT_LIMIT_SECONDS
+		started = time.monotonic()
+		deadline = started + TOKEN_WAIT_LIMIT_SECONDS
 		wait_seconds = TOKEN_WAIT_SECONDS
 		first_wait = True
 		while True:
@@ -90,6 +100,10 @@ class PushshiftTokenFetcher:
 				log.info(f"Pushshift token fetch failed, will retry: {err}")
 				token = failed_token
 			if token != failed_token:
+				if not first_wait:
+					# Pairs with the waiting warning, so Discord shows the wait ended
+					log.warning(f"Got {waiting_for} from {self.token_host} after {format_duration(time.monotonic() - started)}, continuing")
+					discord_logging.flush_discord()
 				return token
 			remaining_seconds = deadline - time.monotonic()
 			if remaining_seconds <= 0:
@@ -100,6 +114,7 @@ class PushshiftTokenFetcher:
 				log.warning(
 					f"Pushshift token not available yet ({waiting_for}), waiting for the ingest, retrying for up to "
 					f"{TOKEN_WAIT_LIMIT_SECONDS // 3600} hours")
+				discord_logging.flush_discord()
 				first_wait = False
 			else:
 				log.info(f"Pushshift token not available yet ({waiting_for}), retrying in {int(sleep_seconds)}s")
