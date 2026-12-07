@@ -15,6 +15,15 @@ import merge
 
 NEWLINE_ENCODED = "\n".encode('utf-8')
 
+# Reddit's sequential base36 ids are 7 characters long. Some of Reddit's internal test objects
+# carry 13 character ids from another scheme. Those objects are kept, but left out of the id
+# ranges used to find missing ids, which would otherwise span quintillions of unassigned ids.
+MAX_SEQUENTIAL_ID_LENGTH = 10
+
+
+def is_sequential_id(str_id):
+	return len(str_id) <= MAX_SEQUENTIAL_ID_LENGTH
+
 
 class ApiRequest:
 	def __init__(self, ids, is_submission, ingest_name, estimated_datetime=None, missing_expected=False):
@@ -292,7 +301,10 @@ class ObjectDict:
 		self.by_id[obj['id']] = obj
 		self.by_minute[created_minute].add(obj)
 		self.counts[created_minute][ingest_type][True] += 1
-		self.min_id, self.max_id = utils.merge_lowest_highest_id(obj['id'], self.min_id, self.max_id)
+		if is_sequential_id(obj['id']):
+			self.min_id, self.max_id = utils.merge_lowest_highest_id(obj['id'], self.min_id, self.max_id)
+		else:
+			log.info(f"{obj['id']}: not a sequential id, leaving it out of the id ranges")
 		return unmatched_field
 
 	def add_missing_object(self, obj_id):
@@ -314,7 +326,8 @@ class ObjectMinuteList:
 		self.max_id = None
 
 	def add(self, obj):
-		self.min_id, self.max_id = utils.merge_lowest_highest_id(obj['id'], self.min_id, self.max_id)
+		if is_sequential_id(obj['id']):
+			self.min_id, self.max_id = utils.merge_lowest_highest_id(obj['id'], self.min_id, self.max_id)
 		self.obj_list.add(obj)
 
 	def __str__(self):
