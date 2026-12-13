@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import discord_logging
 import sys
@@ -261,12 +261,24 @@ class ObjectDict:
 
 		return ObjectDict.get_counts_string_from_dict(sum_dict, IngestType)
 
+	def get_id_range(self, start_minute, end_minute):
+		# The range runs from the lowest sequential id of the first minute that has one to the highest
+		# sequential id of the last minute that has one. Returns None, None when no minute in the window
+		# has a sequential id, as with comments after Reddit's switch to 13 character ids.
+		minutes = []
+		minute = start_minute
+		while minute <= end_minute:
+			minute_list = self.by_minute.get(minute)
+			if minute_list is not None and minute_list.min_id is not None:
+				minutes.append(minute_list)
+			minute += timedelta(minutes=1)
+		if not minutes:
+			return None, None
+		return minutes[0].min_id, minutes[-1].max_id
+
 	def get_missing_ids_by_minutes(self, start_minute, end_minute, ignore_ids):
-		start_id = self.by_minute[start_minute].min_id
-		end_id = self.by_minute[end_minute].max_id
-		if start_id is None or end_id is None:
-			log.warning(f"Unable to get start id for start minute {start_minute} : {self.by_minute[start_minute]}")
-			log.warning(f"Unable to get end id for end minute {end_minute} : {self.by_minute[end_minute]}")
+		start_id, end_id = self.get_id_range(start_minute, end_minute)
+		if start_id is None:
 			return [], None, None
 		missing_ids = []
 		count_ignored_ids = 0
