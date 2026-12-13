@@ -34,6 +34,7 @@ import utils
 from transform import split_blocks_by_minutes
 from combine.merge_and_backfill import build_day, fetch_pushshift_token, PushshiftTokenFetcher, IngestType, ObjectType
 from combine import build_month
+from combine import reply_backfill
 
 
 def init(p_lock):
@@ -64,6 +65,7 @@ def load_status(status_json):
 		stages = {
 			"comment": {
 				"split": False,
+				"replies": False,
 				"merge": None,  # 24-02-01
 				"build": False,
 				"verify": False,
@@ -85,10 +87,10 @@ def end_of_day(input_minute):
 
 
 def delete_minute_files(base_folder, month_start, file_type):
-	"""Remove this month's per-minute download and combined day folders for one type."""
+	"""Remove this month's per-minute download, replies and combined day folders for one type."""
 	count_folders = 0
 	for day in build_month.month_days(month_start):
-		for stage_folder in ("download", "combined"):
+		for stage_folder in ("download", "replies", "combined"):
 			day_folder = os.path.join(base_folder, "ingest", stage_folder, file_type + "s", day.strftime('%y-%m-%d'))
 			if os.path.exists(day_folder):
 				shutil.rmtree(day_folder)
@@ -130,6 +132,30 @@ def process(queue, base_folder, month, file_type, type_stages, reddit_username, 
 			end_date = start_date.replace(year=start_date.year + 1, month=1)
 		else:
 			end_date = start_date.replace(month=start_date.month + 1)
+
+		replies_folder = os.path.join(base_folder, "ingest", "replies")
+		input_folders = [
+			(os.path.join(base_folder, "ingest", "ingest"), IngestType.INGEST),
+			(os.path.join(base_folder, "ingest", "rescan"), IngestType.RESCAN),
+			(os.path.join(base_folder, "ingest", "download"), IngestType.DOWNLOAD),
+			(replies_folder, IngestType.BACKFILL),
+		]
+
+		# Runs before the merge, since the merge reads what it writes. A month whose merge
+		# already started, from before this stage existed, skips it.
+		if file_type == "comment" and not type_stages.get("replies", False) and type_stages["merge"] is None:
+			log.info(f"{file_type}: Starting reply backfill, writing to: {replies_folder}")
+			count_missing, count_fetched = reply_backfill.backfill_replies(
+				start_date,
+				end_date,
+				[folder for folder, _ in input_folders[:3]],
+				replies_folder,
+				praw.Reddit(reddit_username),
+			)
+			queue.put((file_type, "replies", True))
+			log.warning(f"{file_type}: reply backfill complete: Reddit returned {count_fetched:,} of {count_missing:,} replied-to comments missing from the month")
+			discord_logging.flush_discord()
+
 		if type_stages["merge"] is None or type_stages["merge"] < end_date:
 			if type_stages["merge"] is not None:
 				start_date = type_stages["merge"]
@@ -140,11 +166,6 @@ def process(queue, base_folder, month, file_type, type_stages, reddit_username, 
 			# the ingest on token_host is the only thing that refreshes the token; this only reads it
 			token_fetcher = PushshiftTokenFetcher(token_host, token_path, pushshift_lock)
 
-			input_folders = [
-				(os.path.join(base_folder, "ingest", "ingest"), IngestType.INGEST),
-				(os.path.join(base_folder, "ingest", "rescan"), IngestType.RESCAN),
-				(os.path.join(base_folder, "ingest", "download"), IngestType.DOWNLOAD),
-			]
 			for input_folder in input_folders:
 				log.info(f"{file_type}: Reading from: {input_folder[0]} : {input_folder[1]}")
 			combined_folder = os.path.join(base_folder, "ingest", "combined")
