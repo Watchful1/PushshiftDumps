@@ -393,6 +393,13 @@ def merge_fields(existing_obj, new_obj, obj_type):
 					unmatched_field = True
 			elif action == FieldAction.DELETE or action == FieldAction.DONT_OVERWRITE or action == FieldAction.SPECIAL_NO_OVERWRITE:
 				pass
+			elif action == FieldAction.ALLOW and (original_value is None or new_value is None):
+				# One copy doesn't have the field, so there is no conflict. Keep the value there is.
+				if original_value is None:
+					existing_obj[key] = new_value
+			elif action == FieldAction.ALLOW_EMPTY and is_empty(new_value) and is_empty(original_value):
+				if original_value is None:
+					existing_obj[key] = new_value
 			else:
 				log.info(f"{new_obj['id']} unmatched no action: {key}|{action}: {original_value} != {new_value}")
 				unmatched_field = True
