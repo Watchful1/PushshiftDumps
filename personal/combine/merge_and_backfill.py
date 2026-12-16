@@ -136,6 +136,12 @@ class PushshiftTokenFetcher:
 		return self.token
 
 
+def is_error_page(response):
+	"""Whether a 403 is a web server's html error page. Pushshift passes these on when something behind
+	it is down, so they say nothing about the token."""
+	return "<!doctype html" in response.text.lower()
+
+
 def query_pushshift(ids, bearer, object_type, pushshift_token_function):
 	object_name = "comment" if object_type == ObjectType.COMMENT else "submission"
 	url = f"https://api.pushshift.io/reddit/{object_name}/search?limit=1000&ids={','.join(ids)}"
@@ -144,6 +150,7 @@ def query_pushshift(ids, bearer, object_type, pushshift_token_function):
 	total_attempts = 100
 	current_attempt = 0
 	sleep_per_attempt = 10
+	error_page_started = None
 	for current_attempt in range(total_attempts):
 		try:
 			response = requests.get(url, headers={
@@ -160,9 +167,15 @@ def query_pushshift(ids, bearer, object_type, pushshift_token_function):
 		if response.status_code == 200:
 			break
 		if response.status_code == 403:
-			log.warning(f"Pushshift 403, fetching the current token: {response.text[:200]}")
-			log.warning(url)
-			bearer = pushshift_token_function(bearer)
+			if is_error_page(response):
+				if error_page_started is None:
+					error_page_started = time.monotonic()
+					log.warning("Pushshift 403 with an html error page, not a token problem, retrying with the same token")
+					discord_logging.flush_discord()
+			else:
+				log.warning(f"Pushshift 403, fetching the current token: {response.text[:200]}")
+				log.warning(url)
+				bearer = pushshift_token_function(bearer)
 		log.info(f"Pushshift failed, sleeping {current_attempt * sleep_per_attempt} : status {response.status_code}")
 		time.sleep(current_attempt * sleep_per_attempt)
 	if response is None:
@@ -175,6 +188,10 @@ def query_pushshift(ids, bearer, object_type, pushshift_token_function):
 		log.warning(url)
 		discord_logging.flush_discord()
 		raise RuntimeError(f"Pushshift failed with status {response.status_code} after {current_attempt + 1} attempts")
+	if error_page_started is not None:
+		# Pairs with the error page warning, so Discord shows Pushshift recovered
+		log.warning(f"Pushshift is answering again after {format_duration(time.monotonic() - error_page_started)}, continuing")
+		discord_logging.flush_discord()
 	if current_attempt > 0:
 		log.info(f"Pushshift call succeeded after {current_attempt + 1} retries")
 	return response.json()['data'], bearer
