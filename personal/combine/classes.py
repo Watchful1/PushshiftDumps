@@ -15,9 +15,9 @@ import merge
 
 NEWLINE_ENCODED = "\n".encode('utf-8')
 
-# Reddit's sequential base36 ids are 7 characters long. Some of Reddit's internal test objects
-# carry 13 character ids from another scheme. Those objects are kept, but left out of the id
-# ranges used to find missing ids, which would otherwise span quintillions of unassigned ids.
+# Reddit's sequential base36 ids are 7 characters long. Comments created since Reddit's switch in
+# October 2026 carry 13 character ids from another scheme. Those objects are kept, but left out of
+# the id ranges used to find missing ids, which would otherwise span quintillions of unassigned ids.
 MAX_SEQUENTIAL_ID_LENGTH = 10
 
 
@@ -316,7 +316,8 @@ class ObjectDict:
 		if is_sequential_id(obj['id']):
 			self.min_id, self.max_id = utils.merge_lowest_highest_id(obj['id'], self.min_id, self.max_id)
 		else:
-			log.info(f"{obj['id']}: not a sequential id, leaving it out of the id ranges")
+			# debug, since after the switch this is every comment
+			log.debug(f"{obj['id']}: not a sequential id, leaving it out of the id ranges")
 		return unmatched_field
 
 	def add_missing_object(self, obj_id):
